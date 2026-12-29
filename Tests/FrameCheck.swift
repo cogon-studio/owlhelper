@@ -34,6 +34,27 @@ enum FrameCheck {
         precondition(changes.accept(frame(160, height: 160, fill: 127)) && changes.motion)
         precondition(!changes.accept(frame(160, height: 160, fill: 127)) && !changes.motion)
         precondition(changes.accept(frame(160, height: 160, fill: 127, last: 1)) && !changes.motion)
+        let first = frame(400, height: 200)
+        precondition(changes.accept(first))
+        let original = changes.layoutHash
+        precondition(original != nil)
+        precondition(changes.accept(frame(400, height: 200, last: 1, padding: 42)))
+        precondition(!changes.cornerChanged && changes.layoutHash == original)
+        let switched = frame(400, height: 200)
+        CVPixelBufferLockBaseAddress(switched, [])
+        CVPixelBufferGetBaseAddress(switched)!.storeBytes(of: UInt32(0xffffffff), toByteOffset: 51 * 4, as: UInt32.self)
+        CVPixelBufferUnlockBaseAddress(switched, [])
+        precondition(changes.accept(switched) && changes.cornerChanged && changes.layoutHash != original)
+        precondition(!changes.accept(switched) && !changes.cornerChanged)
+        precondition(changes.accept(first) && changes.cornerChanged && changes.layoutHash == original)
+        let moved = frame(400, height: 200)
+        CVPixelBufferLockBaseAddress(moved, [])
+        let offset = 80 * CVPixelBufferGetBytesPerRow(moved) + 208 * 4
+        CVPixelBufferGetBaseAddress(moved)!.storeBytes(of: UInt32.max, toByteOffset: offset, as: UInt32.self)
+        CVPixelBufferUnlockBaseAddress(moved, [])
+        precondition(changes.accept(moved) && !changes.cornerChanged && changes.layoutHash != original)
+        precondition(changes.accept(frame(400, height: 201)) && changes.layoutHash != original)
+        print("PASS: corner changes, stable repeats, return and resize")
         print("PASS: skipped 100 duplicates, ignored padding, detected single-pixel edits, reverts and resizing")
     }
 }

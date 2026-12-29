@@ -6,12 +6,46 @@ import Darwin
 struct FrameChanges {
     private var previous: CVPixelBuffer?
     private(set) var motion = false
+    private var cornerHash: Int?
+    private(set) var cornerChanged = false
+    private(set) var layoutHash: Int?
 
     mutating func accept(_ frame: CVPixelBuffer) -> Bool {
         motion = false
+        cornerChanged = false
         if let previous, identical(frame, previous) { return false }
+        updateHashes(frame)
         previous = frame
         return true
+    }
+
+    private mutating func updateHashes(_ frame: CVPixelBuffer) {
+        layoutHash = nil
+        guard CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(frame) else { return }
+        let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame)
+        let pitch = CVPixelBufferGetBytesPerRow(frame)
+        // The app name in the top-left menu bar changes even during a shape cooldown.
+        var hash = Hasher()
+        hash.combine(width)
+        hash.combine(height)
+        for y in 0..<min(32, height) {
+            hash.combine(bytes: UnsafeRawBufferPointer(start: base + y * pitch, count: min(192, width) * 4))
+        }
+        let corner = hash.finalize()
+        cornerChanged = corner != cornerHash
+        cornerHash = corner
+
+        // Reject cached layouts when the same app returns with a different window.
+        var layout = Hasher()
+        layout.combine(corner)
+        for y in stride(from: 16, to: height, by: 64) {
+            for x in stride(from: 16, to: width, by: 64) {
+                layout.combine(base.load(fromByteOffset: y * pitch + x * 4, as: UInt32.self))
+            }
+        }
+        layoutHash = layout.finalize()
     }
 
     private mutating func identical(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Bool {

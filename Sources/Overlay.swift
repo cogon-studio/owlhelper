@@ -58,12 +58,29 @@ final class Overlay {
         window.contentView = view
     }
 
-    func draw(_ image: CVPixelBuffer) {
+    func cancelPendingShape() {
+        pendingReshape?.cancel()
+        pendingReshape = nil
+        latest = nil
+    }
+
+    func draw(_ image: CVPixelBuffer, app: pid_t, switching: Bool) {
         let changed = changes.accept(image)
         let now = CACurrentMediaTime()
         if changes.motion { lastMotion = now }
         liveContent = now - lastMotion < 0.35
         guard changed else { return }
+        if mask.app != app || changes.cornerChanged || switching {
+            cancelPendingShape()
+            let restored = mask.switchApp(to: app, layoutHash: changes.layoutHash)
+            render(image, reshape: !restored)
+            if restored {
+                // Validate once after the transition, even if the stream goes idle.
+                latest = image
+                scheduleReshape(after: 0.1)
+            }
+            return
+        }
         drawChangedFrame(image)
     }
 
@@ -78,9 +95,13 @@ final class Overlay {
             return
         }
         render(image, reshape: true)
+        scheduleReshape(after: 1 / Double(shapeRate))
+    }
+
+    private func scheduleReshape(after delay: Double) {
         let work = DispatchWorkItem { [weak self] in self?.finishInterval() }
         pendingReshape = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1 / Double(shapeRate), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func finishInterval() {
@@ -107,7 +128,8 @@ final class Overlay {
             return
         }
         mask.encode(encoder, input: texture, output: drawable.texture,
-                    scale: Float(size.width / window.frame.width), invert: invert, reshape: reshape || resized)
+                    scale: Float(size.width / window.frame.width), invert: invert, reshape: reshape || resized,
+                    layoutHash: changes.layoutHash)
         encoder.endEncoding()
         if onFirstFrame != nil {
             drawable.addPresentedHandler { [weak self] _ in

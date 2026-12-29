@@ -22,6 +22,8 @@ brew install --cask thanhhoa214/owlhelper/owlhelper
 
 **Auto refresh** adjusts shape detection separately on each display. It runs at up to 30 Hz where you scroll and returns to 1 Hz afterward. Turn Auto off to choose a manual shape rate. Invert can update moving content between shape checks. Hover over **Performance** for recorded benchmarks.
 
+**App switching (on main)** briefly wakes capture when macOS activates an app. A change in the top-left 192 × 32 pixels also triggers an immediate shape check. Each display keeps up to three recent app masks in memory, capped at 24 MiB per display. A matching layout can reuse its mask with fresh pixels, then OwlHelper checks the shape again. Pausing clears the cache.
+
 ## Privacy and limitations
 
 ScreenCaptureKit supplies frames for local processing. OwlHelper never saves or uploads screen content. It listens for scroll events to adjust refresh speed. Switch it off in the menu to stop capture.

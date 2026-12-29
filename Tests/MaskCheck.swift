@@ -9,10 +9,10 @@ enum MaskCheck {
             exit(1)
         }
         let source = try String(contentsOfFile: "Sources/Mask.msl", encoding: .utf8)
-        let mask = try Mask(device: device, source: source)
         let queue = device.makeCommandQueue()!
 
         for density in [1, 2] {
+            let mask = try Mask(device: device, source: source)
             let width = 421 * density, height = 209 * density
             var pixels = [UInt32](repeating: 0xff202020, count: width * height)
             func fill(_ x: Range<Int>, _ y: Range<Int>, _ bgra: UInt32) {
@@ -56,11 +56,11 @@ enum MaskCheck {
             let output = device.makeTexture(descriptor: desc)!
             let region = MTLRegionMake2D(0, 0, width, height)
             input.replace(region: region, mipmapLevel: 0, withBytes: pixels, bytesPerRow: width * 4)
-            func render(invert: Bool, reshape: Bool = true) throws {
+            func render(invert: Bool, reshape: Bool = true, layoutHash: Int? = nil) throws {
                 let buffer = queue.makeCommandBuffer()!
                 let encoder = buffer.makeComputeCommandEncoder()!
                 mask.encode(encoder, input: input, output: output, scale: Float(density),
-                                invert: invert, reshape: reshape)
+                                invert: invert, reshape: reshape, layoutHash: layoutHash)
                 encoder.endEncoding()
                 buffer.commit()
                 buffer.waitUntilCompleted()
@@ -88,7 +88,8 @@ enum MaskCheck {
             }
             print("PASS \(density)x: area cutoff, gap, title, white and cream panels, text, icons and colors")
 
-            try render(invert: true)
+            precondition(!mask.switchApp(to: 1, layoutHash: 10))
+            try render(invert: true, layoutHash: 10)
             func color(_ x: Int, _ y: Int) -> UInt32 { pixels[(y * width + x) * density] }
             precondition(color(118, 160) == 0xff000000)  // white page
             precondition(color(34, 65) == 0xffededed)    // dark stroke
@@ -101,8 +102,23 @@ enum MaskCheck {
             input.replace(region: region, mipmapLevel: 0, withBytes: pixels, bytesPerRow: width * 4)
             try render(invert: true, reshape: false)
             precondition(color(60, 60) == 0xffeeddcc && color(310, 50) == 0)
+            precondition(!mask.switchApp(to: 2, layoutHash: 20))
+            try render(invert: true, layoutHash: 20)
+            precondition(pixels.allSatisfy { $0 == 0 })
+            precondition(!mask.switchApp(to: 1, layoutHash: 11))
+            try render(invert: true, layoutHash: 11)
+            precondition(mask.switchApp(to: 1, layoutHash: 10))
+            try render(invert: true, reshape: false)
+            precondition(color(60, 60) == 0xffeeddcc && color(310, 50) == 0)
+            precondition(!mask.switchApp(to: 2, layoutHash: 21))
             try render(invert: true)
             precondition(pixels.allSatisfy { $0 == 0 })
+            for pid in 3...6 {
+                precondition(!mask.switchApp(to: pid_t(pid), layoutHash: pid))
+                try render(invert: true, layoutHash: pid)
+            }
+            precondition(!mask.switchApp(to: 1, layoutHash: 10))
+            print("PASS: return uses cached geometry with current pixels, changed layout misses")
             print("PASS \(density)x: live color refresh and shape removal")
             print("PASS \(density)x: inverted panel, enclosed text and icons, exterior unaffected")
         }

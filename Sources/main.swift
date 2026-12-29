@@ -12,6 +12,8 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
     private var scrollMonitor: Any?
     private weak var scrolling: Overlay?
     private var scrollEnd: DispatchWorkItem?
+    private var activeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    private var switchEnd: DispatchWorkItem?
     private var invert = UserDefaults.standard.bool(forKey: "invertColors")
     private var strengthKey: String { invert ? "inversionPercent" : "dimmingPercent" }
     private var appearance: NSKeyValueObservation?
@@ -48,6 +50,8 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         UserDefaults.standard.register(defaults: ["dimmingPercent": 40, "inversionPercent": 100,
                                                  "shapeRate": 1, "autoRefresh": true])
         automatic = UserDefaults.standard.bool(forKey: "autoRefresh")
@@ -71,6 +75,23 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         refresh()
+    }
+
+    @objc private func appActivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              activeApp != app.processIdentifier else { return }
+        activeApp = app.processIdentifier
+        guard !outputs.isEmpty else { return }
+        // Wake idle streams long enough to see the new menu bar and window transition.
+        for output in outputs { output.overlay.cancelPendingShape() }
+        switchEnd?.cancel()
+        let end = DispatchWorkItem { [weak self] in
+            self?.switchEnd = nil
+            self?.applyRate()
+        }
+        switchEnd = end
+        applyRate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: end)
     }
 
     private func loadStrength() {
@@ -155,7 +176,8 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
             for output in outputs {
                 let hz = automatic && output.overlay !== scrolling ? 1 : shapeRate
                 output.overlay.shapeRate = hz
-                let captureHz = invert ? (output.overlay.liveContent || output.overlay === scrolling ? 30 : 1) : hz
+                let live = invert && (output.overlay.liveContent || output.overlay === scrolling)
+                let captureHz = switchEnd != nil || live ? 30 : (invert ? 1 : hz)
                 if let stream = output.stream, output.config.minimumFrameInterval.timescale != Int32(captureHz) {
                     output.config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(captureHz))
                     do {
@@ -176,6 +198,8 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
     }
 
     private func stop() {
+        switchEnd?.cancel()
+        switchEnd = nil
         rateUpdate?.cancel()
         startup?.cancel()
         for output in outputs {
@@ -283,7 +307,7 @@ final class OwlHelper: NSObject, NSApplicationDelegate, SCStreamOutput, SCStream
                   raw == SCFrameStatus.complete.rawValue,
                   let image = sample.imageBuffer else { return }
             let wasLive = output.overlay.liveContent
-            output.overlay.draw(image)
+            output.overlay.draw(image, app: activeApp, switching: switchEnd != nil)
             if invert && wasLive != output.overlay.liveContent { applyRate() }
         }
     }
