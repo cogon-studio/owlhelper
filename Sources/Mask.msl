@@ -1,0 +1,126 @@
+#include <metal_stdlib>
+using namespace metal;
+
+float whiteness(float3 rgb) {
+    float low = min(rgb.r, min(rgb.g, rgb.b));
+    float high = max(rgb.r, max(rgb.g, rgb.b));
+    return smoothstep(0.79f, 0.95f, low) * (1.0f - smoothstep(0.04f, 0.11f, high - low));
+}
+
+// A cell groups nearby pixels for connectivity only. Its weight is the actual
+// number of bright pixels, and the last pass still draws at full resolution.
+struct Cell {
+    atomic_uint parent;
+    atomic_uint area;
+    uint weight;
+    atomic_uint outside;
+};
+
+kernel void classify(texture2d<float, access::read> screen [[texture(0)]],
+                     device Cell *cells [[buffer(0)]],
+                     uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    uint count = 0;
+    for (uint y = 0; y < 4; ++y)
+        for (uint x = 0; x < 4; ++x) {
+            uint2 pixel = p * 4 + uint2(x, y);
+            if (pixel.x < screen.get_width() && pixel.y < screen.get_height())
+                count += whiteness(screen.read(pixel).rgb) > 0.0f;
+        }
+    cells[i].weight = count;
+    atomic_store_explicit(&cells[i].parent, i, memory_order_relaxed);
+    atomic_store_explicit(&cells[i].area, 0u, memory_order_relaxed);
+    atomic_store_explicit(&cells[i].outside, 0u, memory_order_relaxed);
+}
+
+uint root(device Cell *cells, uint i) {
+    uint parent = atomic_load_explicit(&cells[i].parent, memory_order_relaxed);
+    while (parent != i) {
+        uint next = atomic_load_explicit(&cells[parent].parent, memory_order_relaxed);
+        atomic_fetch_min_explicit(&cells[i].parent, next, memory_order_relaxed);
+        i = parent;
+        parent = next;
+    }
+    return i;
+}
+
+// Link only toward lower indices. If another thread merged a root first,
+// also join its previous parent so neither part of the shape is lost.
+void joinCells(device Cell *cells, uint a, uint b) {
+    if (!cells[b].weight) return;
+    while (true) {
+        a = root(cells, a);
+        b = root(cells, b);
+        if (a == b) return;
+        uint high = max(a, b);
+        uint low = min(a, b);
+        uint previous = atomic_fetch_min_explicit(&cells[high].parent, low, memory_order_relaxed);
+        if (previous == high) return;
+        a = previous;
+        b = low;
+    }
+}
+
+kernel void connect(device Cell *cells [[buffer(0)]],
+                    uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    if (!cells[i].weight) return;
+    if (p.x) joinCells(cells, i, i - 1);
+    if (p.y) {
+        uint above = i - grid.x;
+        joinCells(cells, i, above);
+        if (p.x) joinCells(cells, i, above - 1);
+        if (p.x + 1 < grid.x) joinCells(cells, i, above + 1);
+    }
+}
+
+kernel void measure(device Cell *cells [[buffer(0)]],
+                    uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    if (!cells[i].weight) return;
+    uint shape = root(cells, i);
+    atomic_store_explicit(&cells[i].parent, shape, memory_order_relaxed);
+    atomic_fetch_add_explicit(&cells[shape].area, cells[i].weight, memory_order_relaxed);
+}
+
+// Reuse the connectivity pass on everything except the large white shapes.
+// Regions that cannot reach a display edge are enclosed text, images or icons.
+kernel void complement(device Cell *cells [[buffer(0)]], constant uint &minimumArea [[buffer(1)]],
+                       uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    uint shape = atomic_load_explicit(&cells[i].parent, memory_order_relaxed);
+    cells[i].weight = atomic_load_explicit(&cells[shape].area, memory_order_relaxed) < minimumArea;
+    atomic_store_explicit(&cells[i].parent, i, memory_order_relaxed);
+}
+
+kernel void markExterior(device Cell *cells [[buffer(0)]],
+                         uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    if (!cells[i].weight) return;
+    uint shape = root(cells, i);
+    atomic_store_explicit(&cells[i].parent, shape, memory_order_relaxed);
+    if (any(p == 0u) || any(p + 1 == grid))
+        atomic_store_explicit(&cells[shape].outside, 1u, memory_order_relaxed);
+}
+
+kernel void drawMask(texture2d<float, access::read> screen [[texture(0)]],
+                     texture2d<float, access::write> overlay [[texture(1)]],
+                     device Cell *cells [[buffer(0)]], constant uint &minimumArea [[buffer(1)]],
+                     constant uint &invert [[buffer(2)]],
+                     uint2 p [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+    uint i = p.y * grid.x + p.x;
+    uint shape = atomic_load_explicit(&cells[i].parent, memory_order_relaxed);
+    bool selected = invert ? !atomic_load_explicit(&cells[shape].outside, memory_order_relaxed)
+                           : atomic_load_explicit(&cells[shape].area, memory_order_relaxed) >= minimumArea;
+    for (uint y = 0; y < 4; ++y)
+        for (uint x = 0; x < 4; ++x) {
+            uint2 pixel = p * 4 + uint2(x, y);
+            if (pixel.x >= screen.get_width() || pixel.y >= screen.get_height()) continue;
+            float4 result = 0;
+            if (selected) {
+                float3 rgb = screen.read(pixel).rgb;
+                result = invert ? float4(1.0f - rgb, 1.0f) : float4(0, 0, 0, whiteness(rgb));
+            }
+            overlay.write(result, pixel);
+        }
+}

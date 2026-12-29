@@ -1,0 +1,24 @@
+name: OwlHelper
+targets:
+  OwlHelper:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+        excludes: [Mask.msl, Owl.svg]
+      - path: Sources/Mask.msl
+        buildPhase: resources
+      - path: Sources/Owl.svg
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.rinnguyen.OwlHelper
+      MARKETING_VERSION: "1.0.1"
+      CURRENT_PROJECT_VERSION: "2"
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_FILE: Info.plist
+      INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+      INFOPLIST_KEY_LSUIElement: YES
+      SWIFT_VERSION: "5.0"
+      CODE_SIGN_STYLE: Manual
+      CODE_SIGN_IDENTITY: "-"
