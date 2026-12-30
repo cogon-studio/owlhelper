@@ -2,7 +2,7 @@
 
 A macOS menu bar app that softens large white areas in Dark Mode. Read a bright PDF, watch a lecture or browse a light-only website without dimming your entire display.
 
-[Try the preview](https://cogon.studio/owlhelper/) · [Download the signed DMG](https://github.com/thanhhoa214/homebrew-owlhelper/releases/download/v1.0.1/OwlHelper-1.0.1.dmg) · [Releases and checksums](https://github.com/thanhhoa214/homebrew-owlhelper/releases)
+[Try the preview](https://cogon.studio/owlhelper/) · [Download the signed DMG](https://github.com/thanhhoa214/homebrew-owlhelper/releases/download/v1.0.2/OwlHelper-1.0.2.dmg) · [Releases and checksums](https://github.com/thanhhoa214/homebrew-owlhelper/releases)
 
 ## Why it exists
 
@@ -22,7 +22,7 @@ brew install --cask thanhhoa214/owlhelper/owlhelper
 
 **Auto refresh** adjusts shape detection separately on each display. It runs at up to 30 Hz where you scroll and returns to 1 Hz afterward. Turn Auto off to choose a manual shape rate. Invert can update moving content between shape checks. Hover over **Performance** for recorded benchmarks.
 
-**App switching (on main)** briefly wakes capture when macOS activates an app. A change in the top-left 192 × 32 pixels also triggers an immediate shape check. Each display keeps up to three recent app masks in memory, capped at 24 MiB per display. A matching layout can reuse its mask with fresh pixels, then OwlHelper checks the shape again. Pausing clears the cache.
+**App switching** briefly wakes capture when macOS activates an app. A change in the top-left 192 × 32 pixels also triggers an immediate shape check. Each display keeps up to three recent app masks in memory, capped at 24 MiB per display. A matching layout can reuse its mask with fresh pixels, then OwlHelper checks the shape again. Pausing clears the cache.
 
 ## Privacy and limitations
 
